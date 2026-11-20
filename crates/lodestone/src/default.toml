@@ -1,0 +1,27 @@
+# Lodestone settings. Remove any line to use its default.
+
+# Server address, a host name or IP with an optional port.
+address = "localhost:25565"
+# Game version like 26.3, or auto to ask the server.
+version = "auto"
+# Bots online at once.
+bots = 50
+# New bots per second.
+join_rate = 5.0
+# How long to run, like 90s, 10m or 1h. Empty runs until Ctrl+C.
+duration = ""
+# Chunk radius bots ask for.
+view_distance = 10
+# false skips chunk parsing and walks on a flat plane, which saves CPU.
+terrain = true
+# Average time between messages of one bot. Empty turns chat off.
+chat = "3m"
+# Also write each report line to this CSV file. Empty skips it.
+csv = ""
+
+# Share of bots per movement style. 0 turns a style off.
+[styles]
+idle = 20     # stand and look around, sometimes AFK
+wander = 45   # walk around spawn
+explore = 15  # travel far, which loads new chunks
+follow = 20   # follow nearby players

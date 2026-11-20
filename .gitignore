@@ -1,0 +1,13 @@
+# Build output
+/target/
+
+# Server jars downloaded by cargo xtask versions
+/generated/
+
+# Local config and logs
+/lodestone.toml
+*.csv
+*.log
+.idea/
+.vscode/
+*.iml
