@@ -329,6 +329,10 @@ fn read_states(d: &mut Rd, v: &Version, empty: bool, all: &mut [u8]) -> Result<S
         let c = v.class(d.varint()?);
         return Ok(Section::Uniform(if empty { AIR } else { c }));
     }
+    // Above 32 the math below would shift past 64 or divide by zero.
+    if bits > 32 {
+        bail!("bad palette bits {bits}");
+    }
     let palette: Option<Vec<u8>> = if bits <= 8 {
         let n = d.len()?;
         let mut p = Vec::with_capacity(n);
@@ -405,5 +409,15 @@ mod tests {
         assert_eq!(s.get(102), 4);
         assert_eq!(s.get(5), FULL);
         assert_eq!(s.get(4095), AIR);
+    }
+
+    #[test]
+    fn oversized_palette_bits_are_an_error() {
+        let v = crate::version::all().unwrap().pop().unwrap();
+        let mut all = vec![0u8; 4096];
+        for bits in [33u8, 64, 65, 255] {
+            let data = [bits, 0, 0, 0, 0];
+            assert!(read_states(&mut Rd::new(&data), &v, false, &mut all).is_err());
+        }
     }
 }

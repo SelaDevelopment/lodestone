@@ -27,6 +27,21 @@ fn nbt_str(r: &mut Rd) -> Result<String> {
     Ok(String::from_utf8_lossy(r.take(n)?).into_owned())
 }
 
+/// Reads a list's element tag and length. Every element but TAG_End takes at
+/// least one byte, so longer lists cannot be real. Lists of TAG_End must be
+/// empty, as in vanilla, or a huge count would loop without reading anything.
+fn list_header(r: &mut Rd) -> Result<(u8, usize)> {
+    let et = r.u8()?;
+    let n = r.i32()?.max(0) as usize;
+    if et == 0 && n > 0 {
+        bail!("nbt list of end tags");
+    }
+    if n > r.left() {
+        bail!("nbt list longer than the packet");
+    }
+    Ok((et, n))
+}
+
 fn read(r: &mut Rd, tag: u8, depth: u32) -> Result<Node> {
     if depth > 64 {
         bail!("nbt nested too deep");
@@ -34,8 +49,7 @@ fn read(r: &mut Rd, tag: u8, depth: u32) -> Result<Node> {
     Ok(match tag {
         8 => Node::Text(nbt_str(r)?),
         9 => {
-            let et = r.u8()?;
-            let n = r.i32()?.max(0) as usize;
+            let (et, n) = list_header(r)?;
             if et == 10 || et == 8 {
                 let mut v = Vec::with_capacity(n.min(256));
                 for _ in 0..n {
@@ -113,8 +127,7 @@ fn skip(r: &mut Rd, tag: u8, depth: u32) -> Result<()> {
             r.take(n)?;
         }
         9 => {
-            let et = r.u8()?;
-            let n = r.i32()?.max(0) as usize;
+            let (et, n) = list_header(r)?;
             for _ in 0..n {
                 skip(r, et, depth + 1)?;
             }
@@ -130,11 +143,11 @@ fn skip(r: &mut Rd, tag: u8, depth: u32) -> Result<()> {
         },
         11 => {
             let n = r.i32()?.max(0) as usize;
-            r.take(n * 4)?;
+            r.take(n.saturating_mul(4))?;
         }
         12 => {
             let n = r.i32()?.max(0) as usize;
-            r.take(n * 8)?;
+            r.take(n.saturating_mul(8))?;
         }
         _ => bail!("bad nbt tag {tag}"),
     }
@@ -252,5 +265,22 @@ mod tests {
         let mut r = Rd::new(&b);
         assert_eq!(component_text(&mut r).unwrap(), "Steve joined the game");
         assert_eq!(r.left(), 0);
+    }
+
+    #[test]
+    fn huge_lists_fail_fast() {
+        // A list of i32::MAX end tags, read and skipped.
+        let ends = [9u8, 0, 0x7f, 0xff, 0xff, 0xff];
+        assert!(component_text(&mut Rd::new(&ends)).is_err());
+        let mut b = vec![10, 9];
+        s(&mut b, "other");
+        b.extend_from_slice(&ends[1..]);
+        assert!(component_text(&mut Rd::new(&b)).is_err());
+        // A list of i32::MAX bytes in a few bytes of packet.
+        let bytes = [9u8, 1, 0x7f, 0xff, 0xff, 0xff, 0];
+        assert!(component_text(&mut Rd::new(&bytes)).is_err());
+        // Empty lists of end tags are normal.
+        let empty = [9u8, 0, 0, 0, 0, 0];
+        assert_eq!(component_text(&mut Rd::new(&empty)).unwrap(), "");
     }
 }

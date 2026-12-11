@@ -92,6 +92,12 @@ const COMMANDS: &[&str] = &[
 /// Share of messages that are commands.
 const COMMAND_RATIO: f64 = 0.15;
 
+/// True for names a real account can have. Names come from the server, and
+/// one starting with / would turn a message like "{player} lol" into a command.
+fn valid_name(s: &str) -> bool {
+    (1..=16).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
 /// What the chat brain needs from the bot.
 pub struct Ctx<'a, R: Rng> {
     pub tick: u64,
@@ -159,7 +165,7 @@ impl Chat {
 
     /// Someone joined. About two bots welcome each newcomer.
     pub fn on_join<R: Rng>(&mut self, c: &mut Ctx<R>, who: &str, online: usize) {
-        if who != c.me && c.rng.gen_bool((2.0 / online.max(1) as f64).min(0.5)) {
+        if who != c.me && valid_name(who) && c.rng.gen_bool((2.0 / online.max(1) as f64).min(0.5)) {
             let w = WELCOME.choose(c.rng).unwrap().replace("{player}", who);
             self.type_out(c, &w);
         }
@@ -167,7 +173,7 @@ impl Chat {
 
     /// Answers when mentioned, at most once every 20 seconds.
     pub fn on_message<R: Rng>(&mut self, c: &mut Ctx<R>, from: &str, text: &str) {
-        if from == c.me || c.tick < self.last_reply + 400 {
+        if from == c.me || !valid_name(from) || c.tick < self.last_reply + 400 {
             return;
         }
         if text.to_lowercase().contains(&c.me.to_lowercase()) && c.rng.gen_bool(0.6) {
@@ -203,7 +209,7 @@ fn fill<R: Rng>(t: &str, c: &mut Ctx<R>) -> String {
     let mut s = t.to_string();
     if s.contains("{player}") {
         let p = (c.random_player)(c.rng)
-            .filter(|p| p != c.me)
+            .filter(|p| p != c.me && valid_name(p))
             .unwrap_or_else(|| "guys".into());
         s = s.replace("{player}", &p);
     }
@@ -269,5 +275,27 @@ mod tests {
             }
         }
         assert!(got > 10);
+    }
+
+    #[test]
+    fn server_names_cannot_make_commands() {
+        let mut rng = rand::rngs::SmallRng::seed_from_u64(3);
+        let mut chat = Chat::new(Some(1.0), &mut rng);
+        let evil = |_: &mut dyn rand::RngCore| Some("/op Attacker".to_string());
+        for tick in 0..20_000 {
+            let mut c = Ctx {
+                tick,
+                me: "Me",
+                pos: [0.0; 3],
+                rng: &mut rng,
+                random_player: &evil,
+            };
+            chat.on_join(&mut c, "/op Attacker", 1);
+            chat.on_message(&mut c, "/op Attacker", "hey Me");
+            if let Some(m) = chat.tick(&mut c) {
+                assert!(!m.contains("op Attacker"), "{m}");
+            }
+        }
+        assert!(valid_name("Steve_99") && !valid_name("/op") && !valid_name("a b"));
     }
 }

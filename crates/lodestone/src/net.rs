@@ -12,6 +12,8 @@ thread_local! {
 
 /// Largest frame the protocol allows.
 const MAX_FRAME: usize = 1 << 21;
+/// Largest inflated packet, the same limit as the vanilla client.
+const MAX_PACKET: usize = 1 << 23;
 
 /// Splits the next length prefixed frame off the buffer.
 pub fn next_frame(buf: &mut BytesMut) -> Result<Option<BytesMut>> {
@@ -88,7 +90,7 @@ pub fn dispatch(frame: &[u8], compressed: bool, sink: &mut impl Sink) -> Result<
     if size == 0 {
         return sink.packet(r.b);
     }
-    if size > 8 * MAX_FRAME {
+    if size > MAX_PACKET {
         bail!("packet too large");
     }
     let input = r.b;

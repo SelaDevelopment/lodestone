@@ -152,7 +152,7 @@ impl Stats {
 
     /// Remembers why a bot dropped, trimmed so similar reasons group together.
     pub fn reason(&self, r: &str) {
-        let mut r: String = r.chars().take(80).collect();
+        let mut r = printable(&r.chars().take(80).collect::<String>());
         if r.is_empty() {
             r = "unknown".into();
         }
@@ -160,9 +160,22 @@ impl Stats {
     }
 }
 
+/// Server text made safe to print: control characters such as the escape that
+/// starts terminal commands become spaces.
+pub fn printable(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn printable_drops_escapes() {
+        assert_eq!(printable("a\x1b]0;x\x07b\nc"), "a ]0;x b c");
+    }
 
     #[test]
     fn buckets_are_monotonic_and_close() {

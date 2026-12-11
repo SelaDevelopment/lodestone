@@ -160,7 +160,7 @@ pub async fn status(addr: SocketAddr, host: &str) -> Result<(i32, String, i64, i
     let v: serde_json::Value = serde_json::from_str(&json)?;
     Ok((
         v["version"]["protocol"].as_i64().unwrap_or(-1) as i32,
-        v["version"]["name"].as_str().unwrap_or("?").to_string(),
+        crate::stats::printable(v["version"]["name"].as_str().unwrap_or("?")),
         v["players"]["online"].as_i64().unwrap_or(0),
         v["players"]["max"].as_i64().unwrap_or(0),
     ))
@@ -639,6 +639,7 @@ impl Bot<'_> {
             }
             Cb::SetEntityMotion if r.varint()? == self.entity_id => {
                 self.body.vel = r.lp_vec3()?;
+                self.body.sanitize();
             }
             Cb::SetHealth if r.f32()? <= 0.0 => {
                 self.died();
@@ -759,6 +760,7 @@ impl Bot<'_> {
         } else {
             pitch
         };
+        b.sanitize();
         let (pos, yaw, pitch) = (b.pos, b.yaw, b.pitch);
         let mut a = Pk::new(self.v.sb.accept_teleportation);
         a.varint(id);

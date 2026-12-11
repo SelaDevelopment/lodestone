@@ -27,6 +27,11 @@ pub struct Body {
 const HALF_WIDTH: f64 = 0.3;
 const STEP: f64 = 0.6;
 const EPS: f64 = 1e-7;
+/// Fastest speed per axis in blocks per tick. Collision looks at every block
+/// a move sweeps through, so a huge speed would stall the bot.
+const MAX_SPEED: f64 = 16.0;
+/// Farthest position per axis, the vanilla world limits.
+const MAX_POS: [f64; 3] = [3.0e7, 2.0e7, 3.0e7];
 
 #[derive(Clone, Copy)]
 struct Aabb {
@@ -72,6 +77,23 @@ impl Body {
                 p[1] + Self::height(sneak),
                 p[2] + HALF_WIDTH,
             ],
+        }
+    }
+
+    /// Brings a position and speed set by the server back into sane limits.
+    pub fn sanitize(&mut self) {
+        let fix = |v: f64, max: f64| {
+            if v.is_finite() {
+                v.clamp(-max, max)
+            } else {
+                0.0
+            }
+        };
+        for (p, max) in self.pos.iter_mut().zip(MAX_POS) {
+            *p = fix(*p, max);
+        }
+        for v in &mut self.vel {
+            *v = fix(*v, MAX_SPEED);
         }
     }
 
@@ -293,5 +315,17 @@ mod tests {
             max: [2.0, 66.0, 1.0],
         };
         assert!((player.clip(&wall, 0, 0.5) - 0.2).abs() < 1e-9);
+    }
+
+    #[test]
+    fn sanitize_bounds_server_values() {
+        let mut b = Body {
+            pos: [f64::NAN, -1e300, 5.5],
+            vel: [1.7e10, f64::NEG_INFINITY, -0.25],
+            ..Default::default()
+        };
+        b.sanitize();
+        assert_eq!(b.pos, [0.0, -2.0e7, 5.5]);
+        assert_eq!(b.vel, [MAX_SPEED, 0.0, -0.25]);
     }
 }

@@ -3,6 +3,7 @@
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use serde_json::{Map, Value, json};
+use sha1::{Digest, Sha1};
 use std::fs;
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
@@ -50,28 +51,67 @@ fn run(cmd: &mut Command) -> Result<()> {
     Ok(())
 }
 
-fn fetch(url: &str) -> Result<Value> {
-    let out = Command::new("curl")
-        .args(["-sSfL", url])
+/// curl limited to HTTPS, redirects included.
+fn curl() -> Command {
+    let mut c = Command::new("curl");
+    c.args(["-sSfL", "--proto", "=https", "--proto-redir", "=https"]);
+    c
+}
+
+fn sha1_hex(bytes: &[u8]) -> String {
+    Sha1::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Fails unless the bytes have the SHA-1 Mojang lists for them.
+fn check_sha1(bytes: &[u8], want: &str, what: &str) -> Result<()> {
+    let got = sha1_hex(bytes);
+    if !got.eq_ignore_ascii_case(want) {
+        bail!("{what} has SHA-1 {got}, expected {want}");
+    }
+    Ok(())
+}
+
+/// Downloads JSON, checked against a SHA-1 when Mojang lists one.
+fn fetch(url: &str, sha1: Option<&str>) -> Result<Value> {
+    let out = curl()
+        .arg(url)
         .stderr(Stdio::inherit())
         .output()
         .context("curl is needed to download version data")?;
     if !out.status.success() {
         bail!("downloading {url} failed");
     }
+    if let Some(want) = sha1 {
+        check_sha1(&out.stdout, want, url)?;
+    }
     Ok(serde_json::from_slice(&out.stdout)?)
 }
 
-fn download(url: &str, path: &Path) -> Result<()> {
-    if path.exists() {
-        return Ok(());
+/// Downloads a file unless a copy with the right SHA-1 is already there.
+fn download(url: &str, path: &Path, sha1: &str) -> Result<()> {
+    if let Ok(bytes) = fs::read(path) {
+        if check_sha1(&bytes, sha1, &path.display().to_string()).is_ok() {
+            return Ok(());
+        }
+        println!(
+            "{}: cached copy is damaged, downloading again",
+            path.display()
+        );
+        fs::remove_file(path)?;
     }
     fs::create_dir_all(path.parent().unwrap())?;
     let tmp = path.with_extension("part");
-    run(Command::new("curl")
-        .args(["-sSfL", "-o"])
-        .arg(&tmp)
-        .arg(url))?;
+    run(curl().arg("-o").arg(&tmp).arg(url))?;
+    let checked = fs::read(&tmp)
+        .map_err(anyhow::Error::from)
+        .and_then(|b| check_sha1(&b, sha1, url));
+    if let Err(e) = checked {
+        fs::remove_file(&tmp).ok();
+        return Err(e);
+    }
     fs::rename(tmp, path)?;
     Ok(())
 }
@@ -79,7 +119,7 @@ fn download(url: &str, path: &Path) -> Result<()> {
 /// Downloads each server jar, runs the vanilla data generator and keeps only
 /// what the bots need in crates/lodestone/versions.
 fn versions(ids: Vec<String>) -> Result<()> {
-    let manifest = fetch(MANIFEST)?;
+    let manifest = fetch(MANIFEST, None)?;
     let all = manifest["versions"]
         .as_array()
         .context("bad version manifest")?;
@@ -106,13 +146,21 @@ fn versions(ids: Vec<String>) -> Result<()> {
             .find(|v| v["id"] == id.as_str())
             .with_context(|| format!("unknown version {id}"))?;
         println!("{id}: downloading");
-        let meta = fetch(entry["url"].as_str().context("bad manifest entry")?)?;
+        let meta = fetch(
+            entry["url"].as_str().context("bad manifest entry")?,
+            Some(
+                entry["sha1"]
+                    .as_str()
+                    .context("no SHA-1 in manifest entry")?,
+            ),
+        )?;
         let work = root().join("generated/cache").join(&id);
         let jar = work.join("server.jar");
-        let jar_url = meta["downloads"]["server"]["url"]
-            .as_str()
-            .context("no server jar")?;
-        download(jar_url, &jar)?;
+        let server = &meta["downloads"]["server"];
+        let jar_url = server["url"].as_str().context("no server jar")?;
+        let jar_sha1 = server["sha1"].as_str().context("no server jar SHA-1")?;
+        // The jar is run below, so it must be the exact one Mojang lists.
+        download(jar_url, &jar, jar_sha1)?;
         let reports = work.join("generated/reports");
         if !reports.join("blocks.json").exists() {
             println!("{id}: running data generator");
@@ -146,6 +194,7 @@ fn version_info(jar: &Path) -> Result<Value> {
     }
     let inner = z
         .file_names()
+        .filter_map(Result::ok)
         .find(|n| n.starts_with("META-INF/versions/") && n.ends_with(".jar"))
         .map(String::from)
         .context("no version.json in the jar")?;
@@ -445,6 +494,15 @@ mod tests {
             .map(|(k, v)| (k.to_string(), Value::from(*v)))
             .collect();
         classify(n, &p)
+    }
+
+    #[test]
+    fn sha1_check() {
+        // SHA-1 of "abc" from FIPS 180.
+        let want = "a9993e364706816aba3e25717850c26c9cd0d89d";
+        assert_eq!(sha1_hex(b"abc"), want);
+        assert!(check_sha1(b"abc", &want.to_uppercase(), "x").is_ok());
+        assert!(check_sha1(b"abd", want, "x").is_err());
     }
 
     #[test]
