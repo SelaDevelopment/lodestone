@@ -1,6 +1,6 @@
 # Lodestone
 
-Headless bots that join a Minecraft Java server and move around like players. Built to stress test servers. Supports 1.21.11 to 26.3 and picks the version automatically.
+Headless bots that join a Minecraft Java server and move around like players. Built to stress test servers. Supports 1.21.11 to 26.4 and picks the version automatically.
 
 ## Build
 

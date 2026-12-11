@@ -61,11 +61,16 @@ pub enum Cb {
     TeleportEntity,
 }
 
+/// Names a version lacks are skipped, so renamed packets list both names.
 const LOGIN_CB: &[(&str, Cb)] = &[
     ("login_disconnect", Cb::LoginDisconnect),
     ("hello", Cb::Hello),
+    // Name of hello since 26.4.
+    ("key", Cb::Hello),
     ("login_finished", Cb::LoginFinished),
     ("login_compression", Cb::Compression),
+    // Name of login_compression since 26.4.
+    ("setup_compression", Cb::Compression),
     ("custom_query", Cb::CustomQuery),
     ("cookie_request", Cb::CookieRequest),
 ];
@@ -176,6 +181,11 @@ pub struct Format {
     pub stepped_moves: bool,
     /// Teleport accepts echo the position. Since 26.3.
     pub teleport_echo: bool,
+    /// Compression starts after login_acknowledged, when login_finished
+    /// asks for it, instead of right after the threshold packet. Since 26.4.
+    pub late_compression: bool,
+    /// Chunk sections carry a biome per block instead of per 4x4x4 cell. Since 26.4.
+    pub block_biomes: bool,
 }
 
 /// Everything that changes between supported versions.
@@ -219,6 +229,8 @@ impl Version {
                 fluid_count: r.protocol >= 775,
                 stepped_moves: r.protocol >= 777,
                 teleport_echo: r.protocol >= 777,
+                late_compression: r.protocol >= 778,
+                block_biomes: r.protocol >= 778,
             },
             login: table(&r.packets, "login", &[LOGIN_CB]),
             config: table(&r.packets, "configuration", &[COMMON_CB, CONFIG_CB]),
@@ -300,6 +312,9 @@ mod tests {
             assert!(v.sb.move_pos_rot >= 0, "{}", v.id);
             assert_eq!(v.class(0), crate::world::class::AIR);
             assert!(v.play.contains(&Cb::LevelChunk), "{}", v.id);
+            for cb in [Cb::Hello, Cb::Compression, Cb::LoginFinished] {
+                assert!(v.login.contains(&cb), "{} lacks {cb:?}", v.id);
+            }
         }
     }
 }

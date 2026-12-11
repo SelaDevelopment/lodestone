@@ -307,13 +307,19 @@ fn parse_column(r: &mut Rd, v: &Version, min_y: i32) -> Result<Column> {
     let mut d = Rd::new(r.take(size)?);
     let mut sections = Vec::with_capacity(24);
     let mut all = vec![0u8; 4096];
+    // Biomes per section and the most bits that still use a palette.
+    let (biomes, biome_palette_bits) = if v.fmt.block_biomes {
+        (4096, 8)
+    } else {
+        (64, 3)
+    };
     while d.left() > 0 {
         let non_empty = d.i16()?;
         if v.fmt.fluid_count {
             d.i16()?;
         }
         sections.push(read_states(&mut d, v, non_empty == 0, &mut all)?);
-        skip_container(&mut d, 64, 3)?;
+        skip_container(&mut d, biomes, biome_palette_bits)?;
     }
     Ok(Column {
         min_y,

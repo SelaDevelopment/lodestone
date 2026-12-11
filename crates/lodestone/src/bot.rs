@@ -83,6 +83,8 @@ struct Bot<'a> {
     uuid: u128,
     phase: Phase,
     threshold: Option<usize>,
+    /// Threshold sent before compression starts, since 26.4.
+    pending_threshold: Option<usize>,
     out: Vec<u8>,
     rng: SmallRng,
     local: Local,
@@ -190,6 +192,7 @@ pub async fn run(sh: &Shared, name: String, style: Style, seed: u64) -> Result<(
         name,
         phase: Phase::Login,
         threshold: None,
+        pending_threshold: None,
         out: Vec::with_capacity(4096),
         rng,
         local: Local::default(),
@@ -358,11 +361,21 @@ impl Bot<'_> {
             }
             Cb::Compression => {
                 let t = r.varint()?;
-                self.threshold = (t >= 0).then_some(t as usize);
+                let t = (t >= 0).then_some(t as usize);
+                if self.v.fmt.late_compression {
+                    self.pending_threshold = t;
+                } else {
+                    self.threshold = t;
+                }
             }
             Cb::LoginFinished => {
                 self.uuid = r.u128()?;
+                let compress = self.v.fmt.late_compression && login_options(r)? & 2 != 0;
+                // The acknowledgement goes out uncompressed, everything after it compressed.
                 self.send(Pk::new(sb.login_acknowledged));
+                if compress {
+                    self.threshold = self.pending_threshold;
+                }
                 self.phase = Phase::Config;
                 let mut brand = Pk::new(sb.config_custom_payload);
                 brand.str("minecraft:brand").str("vanilla");
@@ -1104,6 +1117,21 @@ impl Bot<'_> {
     }
 }
 
+/// Reads the rest of a login_finished packet after the profile id and returns
+/// its options byte, where 2 asks for compression. Since 26.4.
+fn login_options(r: &mut Rd) -> Result<u8> {
+    r.str()?;
+    for _ in 0..r.len()? {
+        r.str()?;
+        r.str()?;
+        if r.bool()? {
+            r.str()?;
+        }
+    }
+    r.u128()?;
+    r.u8()
+}
+
 /// Eases the view toward a target like a hand on a mouse.
 fn turn(cur: f32, target: f32, rng: &mut SmallRng) -> f32 {
     let mut d = (target - cur) % 360.0;
@@ -1116,4 +1144,26 @@ fn turn(cur: f32, target: f32, rng: &mut SmallRng) -> f32 {
         return cur + d;
     }
     cur + (d * rng.gen_range(0.25..0.55)).clamp(-40.0, 40.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn login_options_reads_the_trailing_byte() {
+        // Name, one signed property, session id and options, after the profile id.
+        let mut p = Pk(Vec::new());
+        p.str("Steve")
+            .varint(1)
+            .str("textures")
+            .str("abc")
+            .bool(true)
+            .str("sig")
+            .u128(7)
+            .u8(2);
+        let mut r = Rd::new(&p.0);
+        assert_eq!(login_options(&mut r).unwrap(), 2);
+        assert_eq!(r.left(), 0);
+    }
 }

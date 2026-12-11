@@ -2,7 +2,7 @@
 
 # Server address, a host name or IP with an optional port.
 address = "localhost:25565"
-# Game version like 26.3, or auto to ask the server.
+# Game version like 26.4, or auto to ask the server.
 version = "auto"
 # Bots online at once.
 bots = 50
