@@ -286,10 +286,14 @@ impl Bot<'_> {
     }
 
     fn read(&mut self, s: &TcpStream, inbuf: &mut BytesMut) -> Result<()> {
+        let mut closed = false;
         for _ in 0..16 {
             inbuf.reserve(32 * 1024);
             match s.try_read_buf(inbuf) {
-                Ok(0) => bail!("connection closed by server"),
+                Ok(0) => {
+                    closed = true;
+                    break;
+                }
                 Ok(n) => self.local.bytes_in += n as u64,
                 Err(e) if e.kind() == WouldBlock => break,
                 Err(e) => return Err(e.into()),
@@ -301,6 +305,9 @@ impl Bot<'_> {
             if self.end.is_some() {
                 break;
             }
+        }
+        if closed && self.end.is_none() {
+            bail!("connection closed by server");
         }
         if inbuf.capacity() > 256 * 1024 && inbuf.len() < 4096 {
             let mut n = BytesMut::with_capacity(16 * 1024);
